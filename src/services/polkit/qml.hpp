@@ -1,13 +1,13 @@
 #pragma once
 
-#include <deque>
-
 #include <qobject.h>
 #include <qproperty.h>
 #include <qqmlintegration.h>
 #include <qqmlparserstatus.h>
 #include <sys/types.h>
 
+#include "../../core/doc.hpp"
+#include "../../core/model.hpp"
 #include "flow.hpp"
 
 // The reserved identifier is exactly the struct I mean.
@@ -20,6 +20,52 @@ struct AuthRequest;
 class Session;
 class Identity;
 class AuthFlow;
+class PolkitAgentImpl;
+
+//! An authentication request that is waiting for earlier requests to finish.
+class QueuedAuthRequest: public QObject {
+	Q_OBJECT;
+	QML_NAMED_ELEMENT(QueuedAuthRequest);
+	QML_UNCREATABLE("QueuedAuthRequest can only be obtained from PolkitAgent.queue.");
+	Q_DISABLE_COPY_MOVE(QueuedAuthRequest);
+
+	/// The main message to present to the user.
+	Q_PROPERTY(QString message READ message CONSTANT);
+	/// The icon name of the request, which may be empty. See @@AuthFlow.iconName.
+	Q_PROPERTY(QString iconName READ iconName CONSTANT);
+	/// The machine-readable ID of the action being authorized.
+	Q_PROPERTY(QString actionId READ actionId CONSTANT);
+	/// A cookie that identifies this authentication request.
+	Q_PROPERTY(QString cookie READ cookie CONSTANT);
+
+public:
+	// Takes ownership of the request until @@take() is called.
+	explicit QueuedAuthRequest(AuthRequest* request, PolkitAgentImpl* impl);
+	~QueuedAuthRequest() override;
+
+	/// Deny this request without ever presenting it. The requesting application
+	/// sees the authorization fail as cancelled.
+	///
+	/// Does nothing if the request has already left the queue.
+	Q_INVOKABLE void deny();
+
+	/// Release the underlying request to the caller.
+	[[nodiscard]] AuthRequest* take();
+	[[nodiscard]] AuthRequest* request() const { return this->mRequest; }
+
+	[[nodiscard]] QString message() const { return this->mMessage; }
+	[[nodiscard]] QString iconName() const { return this->mIconName; }
+	[[nodiscard]] QString actionId() const { return this->mActionId; }
+	[[nodiscard]] QString cookie() const { return this->mCookie; }
+
+private:
+	AuthRequest* mRequest;
+	PolkitAgentImpl* mImpl;
+	QString mMessage;
+	QString mIconName;
+	QString mActionId;
+	QString mCookie;
+};
 
 //! Contains interface to instantiate a PolKit agent listener.
 class PolkitAgent
@@ -49,6 +95,13 @@ class PolkitAgent
 	/// Null when no authentication request is active.
 	Q_PROPERTY(qs::service::polkit::AuthFlow* flow READ default NOTIFY flowChanged BINDABLE flow);
 
+	/// Requests that are waiting for the active @@flow to finish, oldest first.
+	///
+	/// A request leaves the queue when it becomes the active @@flow, is denied
+	/// using @@QueuedAuthRequest.deny(), or is cancelled by the PolKit daemon.
+	QSDOC_TYPE_OVERRIDE(ObjectModel<qs::service::polkit::QueuedAuthRequest>*);
+	Q_PROPERTY(UntypedObjectModel* queue READ queue CONSTANT);
+
 public:
 	explicit PolkitAgent(QObject* parent = nullptr): QObject(parent) {};
 	~PolkitAgent() override;
@@ -58,6 +111,8 @@ public:
 
 	[[nodiscard]] QString path() const { return this->mPath; };
 	void setPath(const QString& path);
+
+	[[nodiscard]] UntypedObjectModel* queue() const;
 
 	[[nodiscard]] QBindable<AuthFlow*> flow() { return &this->bFlow; };
 	[[nodiscard]] QBindable<bool> isActive() { return &this->bIsActive; };

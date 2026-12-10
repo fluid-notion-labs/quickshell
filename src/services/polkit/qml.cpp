@@ -1,11 +1,14 @@
 #include "qml.hpp"
 
+#include <utility>
+
 #include <qlogging.h>
 #include <qloggingcategory.h>
 #include <qobject.h>
 
 #include "../../core/logcat.hpp"
 #include "agentimpl.hpp"
+#include "listener.hpp"
 
 namespace {
 QS_LOGGING_CATEGORY(logPolkit, "quickshell.service.polkit", QtWarningMsg);
@@ -24,6 +27,27 @@ void PolkitAgent::componentComplete() {
 	this->bIsActive.setBinding([impl]() { return impl->activeFlow().value() != nullptr; });
 	this->bIsRegistered.setBinding([impl]() { return impl->isRegistered().value(); });
 }
+
+UntypedObjectModel* PolkitAgent::queue() const {
+	auto* impl = PolkitAgentImpl::tryGet(this);
+	return impl ? impl->queue() : UntypedObjectModel::emptyInstance();
+}
+
+QueuedAuthRequest::QueuedAuthRequest(AuthRequest* request, PolkitAgentImpl* impl)
+    : mRequest(request)
+    , mImpl(impl)
+    , mMessage(request->message)
+    , mIconName(request->iconName)
+    , mActionId(request->actionId)
+    , mCookie(request->cookie) {}
+
+QueuedAuthRequest::~QueuedAuthRequest() { delete this->mRequest; }
+
+void QueuedAuthRequest::deny() {
+	if (this->mRequest) this->mImpl->denyQueuedRequest(this);
+}
+
+AuthRequest* QueuedAuthRequest::take() { return std::exchange(this->mRequest, nullptr); }
 
 void PolkitAgent::setPath(const QString& path) {
 	if (this->mPath.isEmpty()) {

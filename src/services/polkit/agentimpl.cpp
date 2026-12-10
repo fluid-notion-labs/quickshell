@@ -34,11 +34,8 @@ PolkitAgentImpl::PolkitAgentImpl(PolkitAgent* agent)
 PolkitAgentImpl::~PolkitAgentImpl() { this->cancelAllRequests("PolkitAgent is being destroyed"); }
 
 void PolkitAgentImpl::cancelAllRequests(const QString& reason) {
-	for (; !this->queuedRequests.empty(); this->queuedRequests.pop_back()) {
-		AuthRequest* req = this->queuedRequests.back();
-		qCDebug(logPolkit) << "destroying queued authentication request for action" << req->actionId;
-		req->cancel(reason);
-		delete req;
+	while (!this->queuedRequests.valueList().isEmpty()) {
+		this->removeQueuedRequest(this->queuedRequests.valueList().last(), reason);
 	}
 
 	auto* flow = this->bActiveFlow.value();
@@ -106,7 +103,7 @@ void PolkitAgentImpl::registerComplete(bool success) {
 void PolkitAgentImpl::initiateAuthentication(AuthRequest* request) {
 	qCDebug(logPolkit) << "incoming authentication request for action" << request->actionId;
 
-	this->queuedRequests.emplace_back(request);
+	this->queuedRequests.insertObject(new QueuedAuthRequest(request, this));
 
 	if (!this->bActiveFlow.value()) {
 		this->activateAuthenticationRequest();
@@ -119,23 +116,39 @@ void PolkitAgentImpl::cancelAuthentication(AuthRequest* request) {
 	auto* flow = this->bActiveFlow.value();
 	if (flow && flow->authRequest() == request) {
 		flow->cancelFromAgent();
-	} else if (auto it = std::ranges::find(this->queuedRequests, request);
-	           it != this->queuedRequests.end())
+	} else if (auto it = std::ranges::find(
+	               this->queuedRequests.valueList(),
+	               request,
+	               &QueuedAuthRequest::request
+	           );
+	           it != this->queuedRequests.valueList().end())
 	{
-		qCDebug(logPolkit) << "removing queued authentication request for action" << (*it)->actionId;
-		(*it)->cancel("Authentication request was cancelled");
-		delete (*it);
-		this->queuedRequests.erase(it);
+		this->removeQueuedRequest(*it, "Authentication request was cancelled");
 	} else {
 		qCWarning(logPolkit) << "the cancelled request was not found in the queue.";
 	}
 }
 
-void PolkitAgentImpl::activateAuthenticationRequest() {
-	if (this->queuedRequests.empty()) return;
+void PolkitAgentImpl::denyQueuedRequest(QueuedAuthRequest* queued) {
+	this->removeQueuedRequest(queued, "Authentication request denied by user.");
+}
 
-	AuthRequest* req = this->queuedRequests.front();
-	this->queuedRequests.pop_front();
+void PolkitAgentImpl::removeQueuedRequest(QueuedAuthRequest* queued, const QString& reason) {
+	qCDebug(logPolkit) << "removing queued authentication request for action" << queued->actionId();
+	this->queuedRequests.removeObject(queued);
+	auto* req = queued->take();
+	req->cancel(reason);
+	delete req;
+	queued->deleteLater();
+}
+
+void PolkitAgentImpl::activateAuthenticationRequest() {
+	if (this->queuedRequests.valueList().isEmpty()) return;
+
+	auto* queued = this->queuedRequests.valueList().first();
+	this->queuedRequests.removeAt(0);
+	AuthRequest* req = queued->take();
+	queued->deleteLater();
 	qCDebug(logPolkit) << "activating authentication request for action" << req->actionId
 	                   << ", cookie: " << req->cookie;
 
@@ -176,8 +189,6 @@ void PolkitAgentImpl::finishAuthenticationRequest() {
 	this->bActiveFlow.value()->deleteLater();
 	this->bActiveFlow = nullptr;
 
-	if (!this->queuedRequests.empty()) {
-		this->activateAuthenticationRequest();
-	}
+	this->activateAuthenticationRequest();
 }
 } // namespace qs::service::polkit

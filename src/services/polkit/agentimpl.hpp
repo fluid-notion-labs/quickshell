@@ -1,13 +1,13 @@
 #pragma once
 
-#include <deque>
-
 #include <qobject.h>
 #include <qproperty.h>
 
+#include "../../core/model.hpp"
 #include "flow.hpp"
 #include "gobjectref.hpp"
 #include "listener.hpp"
+#include "qml.hpp"
 
 namespace qs::service::polkit {
 class PolkitAgent;
@@ -29,6 +29,8 @@ public:
 	[[nodiscard]] QBindable<AuthFlow*> activeFlow() { return &this->bActiveFlow; };
 	[[nodiscard]] QBindable<bool> isRegistered() { return &this->bIsRegistered; };
 
+	[[nodiscard]] ObjectModel<QueuedAuthRequest>* queue() { return &this->queuedRequests; }
+
 	[[nodiscard]] const QString& getPath() const { return this->path; }
 	void setPath(const QString& path);
 
@@ -37,6 +39,7 @@ public:
 	void registerComplete(bool success) override;
 
 	void cancelAllRequests(const QString& reason);
+	void denyQueuedRequest(QueuedAuthRequest* queued);
 
 signals:
 	void activeFlowChanged();
@@ -51,12 +54,14 @@ private:
 	void activateAuthenticationRequest();
 	/// Finalize and remove the current authentication request.
 	void finishAuthenticationRequest();
+	/// Cancel a queued request with the given reason and remove it from the queue.
+	void removeQueuedRequest(QueuedAuthRequest* queued, const QString& reason);
 
 	GObjectRef<QsPolkitAgent> listener;
 	PolkitAgent* qmlAgent = nullptr;
 	QString path;
 
-	std::deque<AuthRequest*> queuedRequests;
+	ObjectModel<QueuedAuthRequest> queuedRequests {this};
 
 	// clang-format off
 	Q_OBJECT_BINDABLE_PROPERTY(PolkitAgentImpl, AuthFlow*, bActiveFlow, &PolkitAgentImpl::activeFlowChanged);
